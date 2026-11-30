@@ -7,14 +7,14 @@
 [![Latest release](https://img.shields.io/github/v/release/epifive/whatsapp-crm?style=flat-square&label=release&color=4f5bd5)](https://github.com/epifive/whatsapp-crm/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/epifive/whatsapp-crm?style=flat-square&color=b5791b)](https://github.com/epifive/whatsapp-crm/stargazers)
 
-**[Docs & guide on epifive.com](https://www.epifive.com/blog/crm-for-whatsapp-open-source-whatsapp-crm?utm_source=github&utm_medium=readme&utm_campaign=whatsapp-crm)** · **[Live demo](https://crm-for-whatsapp-demo.vercel.app)** · **[Download the latest release](https://github.com/epifive/whatsapp-crm/releases/latest)**
+**[Docs & guide on epifive.com](https://www.epifive.com/blog/crm-for-whatsapp-open-source-whatsapp-crm?utm_source=github&utm_medium=readme&utm_campaign=whatsapp-crm)** · **[Live demo](https://crm-for-whatsapp-demo.epifive.com)** · **[Download the latest release](https://github.com/epifive/whatsapp-crm/releases/latest)**
 
 **Open-source, multi-tenant WhatsApp CRM SaaS: shared team inbox, contacts and deals, campaigns,
 chatbot flows and an AI assistant** — on the official WhatsApp Cloud API or any WhatsApp number via
 QR code (an unofficial connection: read the ban-risk note below), with plans and online payments. Built with Next.js 16,
 React 19, Prisma and PostgreSQL.
 
-**Live demo:** https://crm-for-whatsapp-demo.vercel.app — one-click demo logins on the sign-in page
+**Live demo:** https://crm-for-whatsapp-demo.epifive.com — one-click demo logins on the sign-in page
 (`admin@demo.test`, `owner@demo.test` or `agent@demo.test`, password `demo1234`; data resets daily).
 
 ![Team inbox](documentation/images/app-inbox.jpg)
