@@ -8,6 +8,7 @@ import { effectiveStatus } from "./entitlements";
 import { createPaypalOrder, createRazorpayOrder, createStripeCheckout } from "./gateways";
 import { formatMoney } from "./money";
 import { addInterval, isFreePlan, planPrice, type Interval } from "./plans";
+import { isMysql } from "@/lib/db-provider";
 
 /** Gateways a workspace can pay with */
 export const CHECKOUT_GATEWAYS = ["STRIPE", "RAZORPAY", "PAYPAL", "OFFLINE"] as const;
@@ -77,6 +78,15 @@ export async function quote(opts: { planId: string; interval: Interval; couponCo
 }
 
 async function nextInvoiceNumber(prefix: string): Promise<string> {
+  if (isMysql()) {
+    // No sequences on MySQL: a counter row. LAST_INSERT_ID(expr) hands the new value to this connection
+    const n = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`INSERT INTO wacrm_sequence (name, value) VALUES ('invoice_number', LAST_INSERT_ID(1001)) ON DUPLICATE KEY UPDATE value = LAST_INSERT_ID(value + 1)`;
+      const [row] = await tx.$queryRaw<{ n: bigint | number }[]>`SELECT LAST_INSERT_ID() AS n`;
+      return row!.n;
+    });
+    return `${prefix}${n}`;
+  }
   const [row] = await db.$queryRaw<{ n: bigint }[]>`SELECT nextval('invoice_number_seq') AS n`;
   return `${prefix}${row!.n}`;
 }

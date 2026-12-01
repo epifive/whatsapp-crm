@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { decrypt, deriveKey } from "@/lib/crypto";
 import { safeRequest } from "@/lib/safe-http";
 import { enqueue, QUEUES } from "@/server/queue";
+import { listHas } from "@/lib/db-dialect";
 
 /**
  * Outbound webhooks. Every request carries:
@@ -75,7 +76,7 @@ export async function emitEvent(orgId: string, event: WebhookEvent, data: Record
   try {
     // Not cached: the web app adds endpoints while the worker emits events, and one indexed
     // query per event keeps a new webhook working from its first message
-    const endpoints = await db.webhookEndpoint.findMany({ where: { orgId, isActive: true, events: { has: event } }, select: { id: true } });
+    const endpoints = await db.webhookEndpoint.findMany({ where: { orgId, isActive: true, events: listHas(event) }, select: { id: true } });
     for (const ep of endpoints) {
       await enqueue(QUEUES.webhookDeliver, { endpointId: ep.id, event, data, deliveryId: crypto.randomUUID(), createdAt: new Date().toISOString() }, { retryLimit: 5, retryDelay: 30 });
     }

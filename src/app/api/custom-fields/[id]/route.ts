@@ -4,6 +4,7 @@ import { ApiError, clientIp, parseBody, requireApiOrg, route } from "@/lib/api";
 import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { orgDb } from "@/lib/tenancy";
+import { isMysql } from "@/lib/db-provider";
 
 type Ctx = RouteContext<"/api/custom-fields/[id]">;
 
@@ -35,7 +36,12 @@ export const DELETE = route<Ctx>(async (req, ctx) => {
   const field = await tdb.customField.findUnique({ where: { id } });
   if (!field) throw new ApiError(404, "Field not found.");
   await tdb.customField.delete({ where: { id } });
-  await db.$executeRaw`UPDATE "Contact" SET "fields" = "fields" - ${field.key}::text WHERE "orgId" = ${session.org.id} AND "fields" ? ${field.key}::text`;
+  if (isMysql()) {
+    const path = `$.${JSON.stringify(field.key)}`;
+    await db.$executeRaw`UPDATE Contact SET fields = JSON_REMOVE(fields, ${path}) WHERE orgId = ${session.org.id} AND JSON_CONTAINS_PATH(fields, 'one', ${path})`;
+  } else {
+    await db.$executeRaw`UPDATE "Contact" SET "fields" = "fields" - ${field.key}::text WHERE "orgId" = ${session.org.id} AND "fields" ? ${field.key}::text`;
+  }
   await audit({ action: "custom_field.deleted", orgId: session.org.id, userId: session.user.id, targetType: "custom_field", targetId: id, meta: { key: field.key }, ip: clientIp(req) });
   return NextResponse.json({ ok: true });
 });

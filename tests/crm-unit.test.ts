@@ -4,6 +4,7 @@ import { coerceFieldValue, fieldKeyFromLabel, FieldValueError, mergeFieldValues,
 import { guessMapping } from "@/lib/crm/imports";
 import { positionBetween } from "@/lib/crm/pipelines";
 import { compileSegment, SegmentError } from "@/lib/crm/segments";
+import { jsonPath } from "@/lib/db-dialect";
 import { endOfDayIn } from "@/lib/time";
 
 const def = (type: FieldDef["type"], options: string[] = []): FieldDef => ({ key: "f", label: "Field", type, options });
@@ -117,7 +118,7 @@ describe("segments", () => {
     expect(() => compileSegment({ match: "all", conditions: [{ type: "field", key: "gone", op: "eq", value: "x" }] }, fields)).toThrow(SegmentError);
     expect(() => compileSegment({ match: "all", conditions: [{ type: "field", key: "spend", op: "gt", value: "lots" }] }, fields)).toThrow(SegmentError);
     expect(compileSegment({ match: "all", conditions: [{ type: "field", key: "spend", op: "gt", value: "100" }] }, fields)).toEqual({
-      AND: [{ fields: { path: ["spend"], gt: 100 } }],
+      AND: [{ fields: { path: jsonPath("spend"), gt: 100 } }],
     });
   });
 });

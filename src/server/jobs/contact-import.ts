@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { getEntitlements, usageOf } from "@/lib/billing/entitlements";
 import { UNLIMITED } from "@/lib/billing/plans";
 import { db } from "@/lib/db";
@@ -11,9 +12,17 @@ import { deleteMedia, readMedia } from "@/lib/storage";
 import { orgDb } from "@/lib/tenancy";
 import { isValidPhone, normalizePhone } from "@/lib/whatsapp/phone";
 import type { Prisma } from "@/generated/prisma/client";
+import { isMysql } from "@/lib/db-provider";
 
 const BATCH = 500;
 const MAX_ERRORS = 100;
+
+/** MySQL has no INSERT … RETURNING: insert with our own ids, then read back the rows that got in */
+async function createContactsMysql(tdb: ReturnType<typeof orgDb>, data: Prisma.ContactCreateManyInput[]) {
+  const rows = data.map((d) => ({ ...d, id: `c${crypto.randomBytes(12).toString("hex")}` }));
+  await tdb.contact.createMany({ data: rows, skipDuplicates: true });
+  return tdb.contact.findMany({ where: { id: { in: rows.map((r) => r.id) } }, select: { id: true, phone: true } });
+}
 
 interface Row {
   rowNo: number;
@@ -105,19 +114,18 @@ export async function processContactImport(data: { importId: string }) {
       for (const r of freshAll.slice(fresh.length)) fail(r.rowNo, "Not added: your plan's contact limit is reached.");
 
       if (fresh.length) {
-        const created = await tdb.contact.createManyAndReturn({
-          data: fresh.map((r) => ({
-            orgId,
-            phone: r.phone,
-            name: r.name ?? null,
-            email: r.email ?? null,
-            fields: r.fields,
-            source: "import",
-            ...(options.markOptedIn ? { optedInAt: now, optInSource: "import" } : {}),
-          })),
-          skipDuplicates: true,
-          select: { id: true, phone: true },
-        });
+        const data = fresh.map((r) => ({
+          orgId,
+          phone: r.phone,
+          name: r.name ?? null,
+          email: r.email ?? null,
+          fields: r.fields,
+          source: "import",
+          ...(options.markOptedIn ? { optedInAt: now, optInSource: "import" } : {}),
+        }));
+        const created = isMysql()
+          ? await createContactsMysql(tdb, data)
+          : await tdb.contact.createManyAndReturn({ data, skipDuplicates: true, select: { id: true, phone: true } });
         counts.created += created.length;
         room -= created.length;
         counts.skipped += fresh.length - created.length; // created meanwhile by an incoming message

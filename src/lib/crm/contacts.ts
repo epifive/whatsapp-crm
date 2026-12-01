@@ -4,6 +4,7 @@ import { contactDisplayName } from "@/lib/inbox";
 import type { OrgDb } from "@/lib/tenancy";
 import { compileSegment, segmentFilterSchema, SegmentError } from "./segments";
 import type { FieldDef } from "./fields";
+import { insensitive } from "@/lib/db-dialect";
 
 export const contactInclude = {
   tags: { select: { tag: { select: { id: true, name: true, color: true } } } },
@@ -71,9 +72,9 @@ export async function contactWhere(tdb: OrgDb, query: ContactQuery): Promise<Pri
     const digits = query.q.replace(/\D/g, "");
     and.push({
       OR: [
-        { name: { contains: query.q, mode: "insensitive" } },
-        { waName: { contains: query.q, mode: "insensitive" } },
-        { email: { contains: query.q, mode: "insensitive" } },
+        { name: { contains: query.q, ...insensitive() } },
+        { waName: { contains: query.q, ...insensitive() } },
+        { email: { contains: query.q, ...insensitive() } },
         ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
       ],
     });

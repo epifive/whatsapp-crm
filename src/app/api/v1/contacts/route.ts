@@ -9,6 +9,7 @@ import { mergeFieldValues } from "@/lib/crm/fields";
 import { db } from "@/lib/db";
 import { orgDb } from "@/lib/tenancy";
 import { emitEvent } from "@/lib/webhooks";
+import { insensitive } from "@/lib/db-dialect";
 
 const PAGE = 100;
 
@@ -22,7 +23,7 @@ export const GET = apiV1(async (req, _ctx, auth) => {
   const rows = await tdb.contact.findMany({
     where: {
       ...(phone ? { phone: apiPhone(phone) } : {}),
-      ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { email: { contains: q, mode: "insensitive" } }, { phone: { contains: q.replace(/\D/g, "") || q } }] } : {}),
+      ...(q ? { OR: [{ name: { contains: q, ...insensitive() } }, { email: { contains: q, ...insensitive() } }, { phone: { contains: q.replace(/\D/g, "") || q } }] } : {}),
     },
     include: contactApiInclude,
     orderBy: { id: "asc" },

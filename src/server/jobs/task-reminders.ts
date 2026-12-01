@@ -2,6 +2,23 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { sendTemplateEmail } from "@/lib/email-templates";
 import { publish } from "@/lib/realtime";
+import { isMysql } from "@/lib/db-provider";
+
+type DueTask = { id: string; orgId: string; title: string; assigneeId: string; dueAt: Date };
+
+/** MySQL (no UPDATE … RETURNING): find due tasks, then claim each with its own UPDATE */
+async function claimDueMysql(now: Date): Promise<DueTask[]> {
+  const candidates = await db.task.findMany({
+    where: { completedAt: null, reminderSentAt: null, assigneeId: { not: null }, dueAt: { lte: now } },
+    select: { id: true, orgId: true, title: true, assigneeId: true, dueAt: true },
+  });
+  const claimed: DueTask[] = [];
+  for (const task of candidates) {
+    const won = await db.$executeRaw`UPDATE Task SET reminderSentAt = ${now} WHERE id = ${task.id} AND reminderSentAt IS NULL`;
+    if (won === 1) claimed.push(task as DueTask);
+  }
+  return claimed;
+}
 
 /**
  * Worker cron (every minute): reminds assignees of tasks that just fell due, in the app and by
@@ -10,7 +27,7 @@ import { publish } from "@/lib/realtime";
  */
 export async function processTaskReminders(now = new Date()) {
   const dayAgo = new Date(now.getTime() - 86_400_000);
-  const due = await db.$queryRaw<{ id: string; orgId: string; title: string; assigneeId: string; dueAt: Date }[]>`
+  const due = isMysql() ? await claimDueMysql(now) : await db.$queryRaw<DueTask[]>`
     UPDATE "Task" SET "reminderSentAt" = ${now}
     WHERE "completedAt" IS NULL AND "reminderSentAt" IS NULL AND "assigneeId" IS NOT NULL AND "dueAt" <= ${now}
     RETURNING id, "orgId", title, "assigneeId", "dueAt"`;
