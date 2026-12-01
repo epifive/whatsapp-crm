@@ -1,4 +1,6 @@
 import { PgBoss } from "pg-boss";
+import { isMysql } from "@/lib/db-provider";
+import { MysqlQueue } from "./mysql-queue";
 
 /** Job queues. All are created by the worker; the web app only sends to them. */
 export const QUEUES = {
@@ -39,20 +41,72 @@ export const NOTIFY_QUEUES = [
  *   order, so a chat's messages never race through a flow. Their handlers never throw: a failed
  *   job would hold back that chat's later messages.
  */
-export const QUEUE_POLICIES: Partial<Record<string, "stately" | "key_strict_fifo">> = {
+export type QueuePolicy = "stately" | "key_strict_fifo";
+
+export const QUEUE_POLICIES: Partial<Record<string, QueuePolicy>> = {
   [QUEUES.campaignDispatch]: "stately",
   [QUEUES.flowInbound]: "key_strict_fifo",
 };
 
+/** MySQL only: commands to the worker that owns the QR sessions (PostgreSQL uses NOTIFY) */
+export const MYSQL_QUEUES = {
+  workerCommand: "worker.command", // WorkerCommand
+} as const;
+
+export interface SendOptions {
+  singletonKey?: string;
+  startAfter?: number | Date | string; // seconds from now, or a date
+  retryLimit?: number;
+  retryDelay?: number; // seconds
+  retryBackoff?: boolean;
+}
+
+/** What the web app needs from the queue: sending jobs (pg-boss, or the MySQL queue) */
+export interface QueueProducer {
+  send(name: string, data: object, options?: SendOptions): Promise<string | null>;
+}
+
+export interface QueueJob<T> {
+  id: string;
+  name: string;
+  data: T;
+  retryCount: number;
+}
+
+export interface WorkOptions {
+  batchSize?: number;
+  localConcurrency?: number;
+  includeMetadata?: boolean;
+  pollingIntervalSeconds?: number;
+  notifyPollingIntervalSeconds?: number;
+}
+
+export type JobHandler<T> = (jobs: QueueJob<T>[]) => Promise<unknown>;
+
+/** The worker side, implemented by pg-boss (PostgreSQL) and MysqlQueue (src/server/mysql-queue.ts) */
+export interface JobQueue extends QueueProducer {
+  start(): Promise<unknown>;
+  work<T>(name: string, options: WorkOptions, handler: JobHandler<T>): Promise<string>;
+  work<T>(name: string, handler: JobHandler<T>): Promise<string>;
+  schedule(name: string, cron: string): Promise<unknown>;
+  unschedule(name: string): Promise<unknown>;
+  stop(options?: { graceful?: boolean; timeout?: number }): Promise<unknown>;
+}
+
 declare global {
-  var __wacrmBoss: Promise<PgBoss> | undefined;
+  var __wacrmBoss: Promise<QueueProducer> | undefined;
 }
 
 /**
- * Producer-side pg-boss for the web app: sends jobs only. Maintenance, schema migration and
- * cron scheduling run in the worker so the web process stays light.
+ * Producer side for the web app: sends jobs only. Maintenance, schema migration and cron
+ * scheduling run in the worker so the web process stays light. PostgreSQL: pg-boss. MySQL: rows
+ * in wacrm_job that the worker polls (see src/server/mysql-queue.ts).
  */
-export function getQueue(): Promise<PgBoss> {
+export function getQueue(): Promise<QueueProducer> {
+  if (isMysql()) {
+    globalThis.__wacrmBoss ??= Promise.resolve(new MysqlQueue({ policies: QUEUE_POLICIES }));
+    return globalThis.__wacrmBoss;
+  }
   globalThis.__wacrmBoss ??= (async () => {
     const boss = new PgBoss({
       connectionString: process.env.DATABASE_URL!,

@@ -4,6 +4,8 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { Field, FormMessage } from "@/components/forms";
+import { NativeSelect } from "@/components/native-select";
+import { Label } from "@/components/ui/label";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { apiFetch } from "@/lib/client/api-client";
@@ -16,7 +18,9 @@ interface Status {
   appUrl: string;
 }
 
-type DbForm = { host: string; port: string; database: string; user: string; password: string; ssl: boolean };
+type DbProvider = "postgresql" | "mysql";
+type DbForm = { provider: DbProvider; host: string; port: string; database: string; user: string; password: string; ssl: boolean };
+const DEFAULT_PORT: Record<DbProvider, string> = { postgresql: "5432", mysql: "3306" };
 
 const STEPS = ["requirements", "database", "admin", "done"] as const;
 type Step = (typeof STEPS)[number];
@@ -30,8 +34,8 @@ export function InstallWizard() {
   const [busy, setBusy] = useState(false);
 
   const [appUrl, setAppUrl] = useState("");
-  const [db, setDb] = useState<DbForm>({ host: "127.0.0.1", port: "5432", database: "", user: "", password: "", ssl: false });
-  const [dbInfo, setDbInfo] = useState<{ version: string; ourSchema: boolean; hasAdmin: boolean } | null>(null);
+  const [db, setDb] = useState<DbForm>({ provider: "postgresql", host: "127.0.0.1", port: "5432", database: "", user: "", password: "", ssl: false });
+  const [dbInfo, setDbInfo] = useState<{ product: string; version: string; ourSchema: boolean; hasAdmin: boolean } | null>(null);
   const [done, setDone] = useState<{ email: string } | null>(null);
 
   useEffect(() => {
@@ -46,7 +50,7 @@ export function InstallWizard() {
     setError(null);
     setStep(s);
   };
-  const dbBody = () => (status?.databaseFromEnv ? {} : { database: { ...db, port: Number(db.port) || 5432 } });
+  const dbBody = () => (status?.databaseFromEnv ? {} : { database: { ...db, port: Number(db.port) || Number(DEFAULT_PORT[db.provider]) } });
 
   async function checkDatabase() {
     setBusy(true);
@@ -147,6 +151,21 @@ export function InstallWizard() {
               ) : (
                 <>
                   <p className="text-sm text-muted-foreground sm:col-span-2">{t("databaseText")}</p>
+                  <div className="grid gap-1.5 sm:col-span-2">
+                    <Label htmlFor="dbProvider">{t("dbProvider")}</Label>
+                    <NativeSelect
+                      id="dbProvider"
+                      value={db.provider}
+                      onChange={(e) => {
+                        const provider = e.target.value as DbProvider;
+                        // Switch the port along with the database type unless it was changed
+                        setDb({ ...db, provider, port: db.port === DEFAULT_PORT[db.provider] ? DEFAULT_PORT[provider] : db.port });
+                      }}
+                    >
+                      <option value="postgresql">PostgreSQL 14+</option>
+                      <option value="mysql">MySQL 8.0.13+ / MariaDB 10.6+</option>
+                    </NativeSelect>
+                  </div>
                   <Field id="dbHost" label={t("dbHost")} value={db.host} onChange={(e) => setDb({ ...db, host: e.target.value })} required />
                   <Field id="dbPort" label={t("dbPort")} value={db.port} onChange={(e) => setDb({ ...db, port: e.target.value })} inputMode="numeric" required />
                   <Field id="dbName" label={t("dbName")} value={db.database} onChange={(e) => setDb({ ...db, database: e.target.value })} required />
@@ -178,7 +197,7 @@ export function InstallWizard() {
             <CardHeader>
               <CardTitle>{t("adminTitle")}</CardTitle>
               <CardDescription>
-                {dbInfo && (dbInfo.ourSchema ? t("databaseExisting", { version: dbInfo.version }) : t("databaseEmpty", { version: dbInfo.version }))}
+                {dbInfo && (dbInfo.ourSchema ? t("databaseExisting", { product: dbInfo.product, version: dbInfo.version }) : t("databaseEmpty", { product: dbInfo.product, version: dbInfo.version }))}
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">

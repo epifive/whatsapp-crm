@@ -10,6 +10,7 @@ import { formatMoney } from "@/lib/billing/money";
 import { db } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
 import { InvoiceActions } from "./invoice-actions";
+import { insensitive } from "@/lib/db-dialect";
 
 export const metadata: Metadata = { title: "Invoices" };
 
@@ -23,7 +24,7 @@ export default async function AdminInvoicesPage({ searchParams }: PageProps<"/ad
   const status = typeof sp.status === "string" && (FILTERS as readonly string[]).includes(sp.status) ? sp.status : "";
   const page = Math.max(1, Number(sp.page) || 1);
   const where: Prisma.InvoiceWhereInput = {
-    ...(q ? { OR: [{ number: { contains: q, mode: "insensitive" } }, { org: { name: { contains: q, mode: "insensitive" } } }] } : {}),
+    ...(q ? { OR: [{ number: { contains: q, ...insensitive() } }, { org: { name: { contains: q, ...insensitive() } } }] } : {}),
     ...(status === "review" ? { status: "OPEN", payments: { some: { status: "REVIEW" } } } : status ? { status: status.toUpperCase() as never } : {}),
   };
   const [rows, total] = await Promise.all([

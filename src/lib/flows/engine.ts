@@ -16,6 +16,7 @@ import { CAMPAIGN_MEDIA_TYPES } from "@/lib/campaigns/schema";
 import type { Flow, FlowSession, Message, Prisma } from "@/generated/prisma/client";
 import { enqueue, QUEUES } from "@/server/queue";
 import { nextNodeId, parseGraph, startNode, type FlowGraph, type FlowNode, type NodeData } from "./graph";
+import { isMysql } from "@/lib/db-provider";
 
 /**
  * Runs chatbot flows. Called from the worker, one message per conversation at a time
@@ -70,6 +71,14 @@ function messageText(m: Pick<Message, "body" | "type">): string {
 // ───────────── Sending ─────────────
 
 async function botMessagesLastHour(conversationId: string) {
+  if (isMysql()) {
+    const since = new Date(Date.now() - 3_600_000);
+    const rows = await db.$queryRaw<{ n: bigint | number }[]>`
+      SELECT COUNT(*) AS n FROM Message
+      WHERE conversationId = ${conversationId} AND direction = 'OUTBOUND' AND createdAt > ${since}
+        AND (JSON_CONTAINS_PATH(payload, 'one', '$.flowSessionId') OR JSON_CONTAINS_PATH(payload, 'one', '$.aiAutoReply'))`;
+    return Number(rows[0]?.n ?? 0);
+  }
   const rows = await db.$queryRaw<{ n: bigint }[]>`
     SELECT count(*) AS n FROM "Message"
     WHERE "conversationId" = ${conversationId} AND direction = 'OUTBOUND' AND "createdAt" > now() - interval '1 hour'

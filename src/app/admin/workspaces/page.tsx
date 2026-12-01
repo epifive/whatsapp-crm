@@ -10,6 +10,7 @@ import { effectiveStatus } from "@/lib/billing/entitlements";
 import { db } from "@/lib/db";
 import { getBilling } from "@/lib/settings";
 import type { Prisma } from "@/generated/prisma/client";
+import { insensitive } from "@/lib/db-dialect";
 
 export const metadata: Metadata = { title: "Workspaces" };
 
@@ -24,7 +25,7 @@ export default async function AdminWorkspacesPage({ searchParams }: PageProps<"/
   const page = Math.max(1, Number(sp.page) || 1);
 
   const where: Prisma.OrganizationWhereInput = {
-    ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { slug: { contains: q, mode: "insensitive" } }, { memberships: { some: { user: { email: { contains: q, mode: "insensitive" } } } } }] } : {}),
+    ...(q ? { OR: [{ name: { contains: q, ...insensitive() } }, { slug: { contains: q, ...insensitive() } }, { memberships: { some: { user: { email: { contains: q, ...insensitive() } } } } }] } : {}),
     ...(status === "suspended" ? { suspendedAt: { not: null } } : status === "none" ? { subscription: null } : status ? { subscription: { status: status as never } } : {}),
   };
   const [rows, total, billing] = await Promise.all([

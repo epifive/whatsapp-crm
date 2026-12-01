@@ -2,7 +2,8 @@ import type { Server as HttpServer } from "node:http";
 import { Client } from "pg";
 import { Server } from "socket.io";
 import { db } from "@/lib/db";
-import { REALTIME_CHANNEL } from "@/lib/realtime";
+import { isMysql } from "@/lib/db-provider";
+import { REALTIME_CHANNEL, realtimeProcess } from "@/lib/realtime";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth/token";
 
 function readCookie(header: string | undefined, name: string): string | undefined {
@@ -61,6 +62,11 @@ export async function attachRealtime(httpServer: HttpServer) {
     });
   });
 
+  if (isMysql()) {
+    relayFromMysql(io);
+    return io;
+  }
+
   // Forward NOTIFY events from any process to the right room; reconnect if Postgres drops
   const listen = async () => {
     const client = new Client({ connectionString: process.env.DATABASE_URL });
@@ -83,4 +89,48 @@ export async function attachRealtime(httpServer: HttpServer) {
   await listen();
 
   return io;
+}
+
+/**
+ * MySQL has no LISTEN/NOTIFY: events published in this process go to its sockets directly, and
+ * events from other processes (the worker, other web processes) are read from wacrm_realtime
+ * every REALTIME_POLL_MS (default 1000) while at least one browser is connected.
+ */
+function relayFromMysql(io: Server) {
+  const proc = realtimeProcess();
+  proc.local = ({ room, event, data }) => io.to(room).emit(event, data);
+  let lastId: bigint | null = null;
+  let busy = false;
+  const timer = setInterval(async () => {
+    // Nobody listening: skip, and start from the newest event when someone connects
+    if (busy || io.engine.clientsCount === 0) {
+      if (!busy) lastId = null;
+      return;
+    }
+    busy = true;
+    try {
+      if (lastId === null) {
+        const [row] = await db.$queryRaw<{ id: bigint | number | null }[]>`SELECT MAX(id) AS id FROM wacrm_realtime`;
+        lastId = BigInt(row?.id ?? 0);
+        return;
+      }
+      const rows = await db.$queryRaw<{ id: bigint | number; origin: string; payload: string }[]>`
+        SELECT id, origin, payload FROM wacrm_realtime WHERE id > ${lastId} ORDER BY id LIMIT 500`;
+      for (const row of rows) {
+        lastId = BigInt(row.id);
+        if (row.origin === proc.origin) continue;
+        try {
+          const { room, event, data } = JSON.parse(row.payload);
+          if (typeof room === "string" && typeof event === "string") io.to(room).emit(event, data);
+        } catch {
+          // ignore malformed payloads
+        }
+      }
+    } catch (err) {
+      console.error("[realtime] polling MySQL failed:", err instanceof Error ? err.message : err);
+    } finally {
+      busy = false;
+    }
+  }, Math.max(250, Number(process.env.REALTIME_POLL_MS) || 1000));
+  timer.unref();
 }

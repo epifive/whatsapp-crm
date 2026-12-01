@@ -12,8 +12,9 @@ import { orgDb } from "@/lib/tenancy";
 import { effectiveDailyLimit, sentTodayFor } from "@/lib/whatsapp/anti-ban";
 import { uploadMedia } from "@/lib/whatsapp/official/client";
 import { queueOutbound } from "@/lib/whatsapp/outbound";
-import type { Campaign, CampaignRecipient, Prisma } from "@/generated/prisma/client";
+import { Prisma, type Campaign, type CampaignRecipient } from "@/generated/prisma/client";
 import { enqueue, QUEUES } from "../queue";
+import { isMysql } from "@/lib/db-provider";
 
 /**
  * Campaign sending. One "dispatch" job per running campaign keeps a small number of its
@@ -81,6 +82,16 @@ export async function startCampaign(data: { campaignId: string }) {
  * may re-run the subquery per scanned row and update more than `n` rows.
  */
 async function claim(campaignId: string, n: number) {
+  if (isMysql()) {
+    // Same claim on MySQL 8 / MariaDB 10.6+ (SKIP LOCKED), in two statements: no UPDATE … RETURNING there
+    return db.$transaction(async (tx) => {
+      const picked = await tx.$queryRaw<Pick<CampaignRecipient, "id" | "contactId">[]>`
+        SELECT id, contactId FROM CampaignRecipient WHERE campaignId = ${campaignId} AND status = 'PENDING'
+        ORDER BY id LIMIT ${Prisma.raw(String(Math.max(1, Math.trunc(n))))} FOR UPDATE SKIP LOCKED`;
+      if (picked.length) await tx.campaignRecipient.updateMany({ where: { id: { in: picked.map((r) => r.id) } }, data: { status: "QUEUED" } });
+      return picked;
+    });
+  }
   return db.$queryRaw<Pick<CampaignRecipient, "id" | "contactId">[]>`
     WITH picked AS MATERIALIZED (
       SELECT id FROM "CampaignRecipient" WHERE "campaignId" = ${campaignId} AND status = 'PENDING'

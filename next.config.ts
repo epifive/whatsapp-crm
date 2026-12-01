@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   // customising the code shouldn't have to learn Cache Components' Suspense rules.
   cacheComponents: false,
   // Long-lived server packages are loaded from node_modules instead of bundled
-  serverExternalPackages: ["pg-boss", "socket.io", "@prisma/adapter-pg", "@whiskeysockets/baileys"],
+  serverExternalPackages: ["pg-boss", "socket.io", "@prisma/adapter-pg", "@prisma/adapter-mariadb", "mariadb", "@whiskeysockets/baileys"],
   turbopack: {
     rules: {
       "*.css": {

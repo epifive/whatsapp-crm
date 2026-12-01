@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { UserInputError } from "@/lib/errors";
 import { coerceFieldValue, FieldValueError, type FieldDef } from "./fields";
+import { insensitive, jsonPath } from "@/lib/db-dialect";
 
 /**
  * Segment rules: a list of conditions combined with "all" (AND) or "any" (OR). Segments are
@@ -51,7 +52,8 @@ const ago = (now: Date, d: number) => new Date(now.getTime() - d * 86_400_000);
 
 // A JSON value that is missing, null or an empty string
 function fieldEmpty(key: string): Prisma.ContactWhereInput {
-  return { OR: [{ fields: { path: [key], equals: Prisma.AnyNull } }, { fields: { path: [key], equals: "" } }] };
+  const path = jsonPath(key);
+  return { OR: [{ fields: { path, equals: Prisma.AnyNull } }, { fields: { path, equals: "" } }] };
 }
 
 function compileCondition(c: SegmentCondition, fields: Map<string, FieldDef>, now: Date): Prisma.ContactWhereInput {
@@ -71,7 +73,7 @@ function compileCondition(c: SegmentCondition, fields: Map<string, FieldDef>, no
         throw err;
       }
       if (value === null) throw new SegmentError(`Enter a value for "${def.label}".`);
-      const path = [c.key];
+      const path = jsonPath(c.key);
       if (c.op === "eq") return { fields: { path, equals: value } };
       // Contacts without the field also count as "not equal"
       if (c.op === "neq") return { OR: [{ NOT: { fields: { path, equals: value } } }, { fields: { path, equals: Prisma.AnyNull } }] };
@@ -85,8 +87,8 @@ function compileCondition(c: SegmentCondition, fields: Map<string, FieldDef>, no
       if (!c.value) throw new SegmentError("Enter a value to compare with.");
       const value = c.attr === "phone" ? c.value.replace(/\D/g, "") : c.value;
       return c.op === "contains"
-        ? { [c.attr]: { contains: value, mode: "insensitive" } }
-        : { [c.attr]: { startsWith: value, mode: "insensitive" } };
+        ? { [c.attr]: { contains: value, ...insensitive() } }
+        : { [c.attr]: { startsWith: value, ...insensitive() } };
     }
     case "opted_out":
       return { optedOut: c.value };

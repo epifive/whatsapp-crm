@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
 import { z } from "zod";
+import { mysqlPoolConfig, providerFromUrl, type DbProvider } from "@/lib/db-provider";
 import { UserInputError } from "@/lib/errors";
 import { isInstalled, writeInstallLock } from "@/lib/install-state";
 import { emailSchema, nameSchema, passwordSchema } from "@/lib/validation";
@@ -18,6 +19,9 @@ const ROOT = process.cwd();
 const ENV_FILE = path.join(ROOT, ".env");
 const MIN_NODE = [20, 9];
 const MIN_PG = 140000;
+// MySQL 8.0.13+ / MariaDB 10.6+ (SKIP LOCKED, JSON functions)
+const MIN_MYSQL = [8, 0, 13];
+const MIN_MARIADB = [10, 6, 0];
 
 export function assertNotInstalled() {
   if (isInstalled()) throw new UserInputError("The app is already installed.");
@@ -56,31 +60,38 @@ export function checkRequirements(): Requirement[] {
 }
 
 export const databaseSchema = z.union([
-  z.object({ url: z.string().trim().regex(/^postgres(ql)?:\/\//, "The connection URL starts with postgresql://") }),
+  z.object({ url: z.string().trim().regex(/^(postgres(ql)?|mysql|mariadb):\/\//, "The connection URL starts with postgresql:// or mysql://") }),
   z.object({
+    // PostgreSQL (default) or MySQL / MariaDB
+    provider: z.enum(["postgresql", "mysql"]).default("postgresql"),
     host: z.string().trim().min(1, "Enter the database host."),
-    port: z.coerce.number().int().min(1).max(65535).default(5432),
+    // Default: 5432 (PostgreSQL) or 3306 (MySQL)
+    port: z.coerce.number().int().min(1).max(65535).optional(),
     database: z.string().trim().min(1, "Enter the database name."),
     user: z.string().trim().min(1, "Enter the database user."),
     password: z.string().default(""),
     ssl: z.boolean().default(false),
   }),
 ]);
-export type DatabaseInput = z.infer<typeof databaseSchema>;
+// Input shape: provider, port, password and ssl may be left out
+export type DatabaseInput = z.input<typeof databaseSchema>;
 
 export function databaseUrl(input: DatabaseInput): string {
   if ("url" in input) return input.url;
-  const u = new URL("postgresql://localhost");
+  const mysql = input.provider === "mysql";
+  const u = new URL(mysql ? "mysql://localhost" : "postgresql://localhost");
   u.hostname = input.host;
-  u.port = String(input.port);
+  u.port = String(input.port ?? (mysql ? 3306 : 5432));
   u.pathname = `/${encodeURIComponent(input.database)}`;
   u.username = encodeURIComponent(input.user);
-  u.password = encodeURIComponent(input.password);
-  if (input.ssl) u.searchParams.set("sslmode", "require");
+  u.password = encodeURIComponent(input.password ?? "");
+  if (input.ssl) u.searchParams.set(mysql ? "sslaccept" : "sslmode", mysql ? "strict" : "require");
   return u.toString();
 }
 
 export interface DatabaseCheck {
+  provider: DbProvider;
+  product: "PostgreSQL" | "MySQL" | "MariaDB";
   version: string;
   // Tables already there: a previous install (migrations continue) or another app (refused)
   hasTables: boolean;
@@ -89,6 +100,7 @@ export interface DatabaseCheck {
 }
 
 export async function testDatabase(url: string): Promise<DatabaseCheck> {
+  if (providerFromUrl(url) === "mysql") return testMysql(url);
   const client = new Client({ connectionString: url, connectionTimeoutMillis: 8000 });
   try {
     await client.connect();
@@ -103,9 +115,40 @@ export async function testDatabase(url: string): Promise<DatabaseCheck> {
     const ourSchema = names.has("_prisma_migrations") && names.has("Organization");
     let hasAdmin = false;
     if (ourSchema) hasAdmin = Number((await client.query(`SELECT count(*) AS n FROM "User" WHERE "platformRole" = 'SUPER_ADMIN'`)).rows[0].n) > 0;
-    return { version: rows[0]!.v, hasTables: names.size > 0, ourSchema, hasAdmin };
+    return { provider: "postgresql", product: "PostgreSQL", version: rows[0]!.v, hasTables: names.size > 0, ourSchema, hasAdmin };
   } finally {
     await client.end().catch(() => null);
+  }
+}
+
+const versionAtLeast = (version: number[], min: number[]) => {
+  for (let i = 0; i < min.length; i++) if ((version[i] ?? 0) !== min[i]) return (version[i] ?? 0) > min[i]!;
+  return true;
+};
+
+async function testMysql(url: string): Promise<DatabaseCheck> {
+  const mariadb = await import("mariadb");
+  let conn: Awaited<ReturnType<typeof mariadb.createConnection>>;
+  try {
+    conn = await mariadb.createConnection({ ...mysqlPoolConfig(url, { pool: false }), connectTimeout: 8000 });
+  } catch (err) {
+    throw new UserInputError(`Couldn't connect to the database: ${(err as Error).message}`);
+  }
+  try {
+    const [row] = await conn.query<{ v: string }[]>("SELECT VERSION() AS v");
+    const product = /mariadb/i.test(row!.v) ? "MariaDB" : "MySQL";
+    const version = /^[\d.]+/.exec(row!.v)?.[0] ?? row!.v;
+    if (!versionAtLeast(version.split(".").map(Number), product === "MariaDB" ? MIN_MARIADB : MIN_MYSQL)) {
+      throw new UserInputError(`${product} ${version} is too old: MySQL 8.0.13+ or MariaDB 10.6+ is needed.`);
+    }
+    const tables = await conn.query<{ name: string }[]>("SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE()");
+    const names = new Set(tables.map((r) => r.name));
+    const ourSchema = names.has("_prisma_migrations") && names.has("Organization");
+    let hasAdmin = false;
+    if (ourSchema) hasAdmin = Number((await conn.query<{ n: bigint }[]>("SELECT COUNT(*) AS n FROM `User` WHERE platformRole = 'SUPER_ADMIN'"))[0]!.n) > 0;
+    return { provider: "mysql", product, version, hasTables: names.size > 0, ourSchema, hasAdmin };
+  } finally {
+    await conn.end().catch(() => null);
   }
 }
 

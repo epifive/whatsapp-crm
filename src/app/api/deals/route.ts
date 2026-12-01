@@ -7,6 +7,7 @@ import { dealBodySchema, dealInclude, dealView, ensureDefaultPipeline, listPipel
 import { publish } from "@/lib/realtime";
 import { orgDb } from "@/lib/tenancy";
 import type { Prisma } from "@/generated/prisma/client";
+import { insensitive } from "@/lib/db-dialect";
 
 const BOARD_LIMIT = 1000;
 
@@ -34,9 +35,9 @@ export const GET = route(async (req) => {
   if (q) {
     const digits = q.replace(/\D/g, "");
     where.OR = [
-      { title: { contains: q, mode: "insensitive" } },
-      { contact: { name: { contains: q, mode: "insensitive" } } },
-      { contact: { waName: { contains: q, mode: "insensitive" } } },
+      { title: { contains: q, ...insensitive() } },
+      { contact: { name: { contains: q, ...insensitive() } } },
+      { contact: { waName: { contains: q, ...insensitive() } } },
       ...(digits.length >= 3 ? [{ contact: { phone: { contains: digits } } }] : []),
     ];
   }

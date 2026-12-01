@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- MySQL 8.0.13+ / MariaDB 10.6+ as an alternative to PostgreSQL, for cPanel and other shared hosting: a mysql:// DATABASE_URL (or the installer's new Database type choice) switches the app to a MySQL schema and migrations generated from the PostgreSQL schema (npm run db:mysql). The job queue, realtime events and invoice numbers use MySQL tables there. PostgreSQL stays the default and is unchanged.
+- npm run build:server compiles the custom server and worker to dist/; app.cjs is a startup file for cPanel "Setup Node.js App" (Passenger).
+
 ## 1.0.0 — initial release
 
 - WhatsApp: official Cloud API and QR (Baileys) connections per number, with the anti-ban engine (warm-up, pacing, daily limits, spintax, opt-outs) on QR numbers.

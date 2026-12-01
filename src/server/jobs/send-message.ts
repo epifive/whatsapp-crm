@@ -9,6 +9,7 @@ import { GraphApiError, sendMessage, uploadMedia } from "@/lib/whatsapp/official
 import { isWindowOpen } from "@/lib/whatsapp/window";
 import type { SendProfile } from "@/lib/whatsapp/outbound";
 import { QrNotConnectedError, type QrContent, type QrManager } from "../qr/manager";
+import { isMysql } from "@/lib/db-provider";
 
 const MAX_ATTEMPTS = 4;
 
@@ -30,6 +31,13 @@ async function markFailed(messageId: string, orgId: string, conversationId: stri
 
 async function countSent(accountId: string) {
   const day = dayKey();
+  if (isMysql()) {
+    // MySQL assigns left to right, so the CASE still sees the old sentTodayDate
+    await db.$executeRaw`UPDATE WhatsAppAccount
+      SET sentToday = CASE WHEN sentTodayDate = ${day} THEN sentToday + 1 ELSE 1 END, sentTodayDate = ${day}
+      WHERE id = ${accountId}`;
+    return;
+  }
   await db.$executeRaw`UPDATE "WhatsAppAccount"
     SET "sentToday" = CASE WHEN "sentTodayDate" = ${day} THEN "sentToday" + 1 ELSE 1 END, "sentTodayDate" = ${day}
     WHERE id = ${accountId}`;

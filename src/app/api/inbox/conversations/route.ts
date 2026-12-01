@@ -5,6 +5,7 @@ import { conversationInclude, conversationView } from "@/lib/inbox";
 import { orgDb } from "@/lib/tenancy";
 import { isValidPhone, normalizePhone } from "@/lib/whatsapp/phone";
 import type { Prisma } from "@/generated/prisma/client";
+import { insensitive } from "@/lib/db-dialect";
 
 const PAGE_SIZE = 30;
 
@@ -28,8 +29,8 @@ export const GET = route(async (req) => {
     const digits = q.replace(/\D/g, "");
     where.contact = {
       OR: [
-        { name: { contains: q, mode: "insensitive" } },
-        { waName: { contains: q, mode: "insensitive" } },
+        { name: { contains: q, ...insensitive() } },
+        { waName: { contains: q, ...insensitive() } },
         ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
       ],
     };
